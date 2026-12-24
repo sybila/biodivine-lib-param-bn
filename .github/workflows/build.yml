@@ -21,3 +21,5 @@ jobs:
       min-rust-version: "1.88.0"
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+      # Lets the shared workflow push `cargo fmt` fixes to pull request branches (optional).
+      FORMAT_PUSH_TOKEN: ${{ secrets.FORMAT_PUSH_TOKEN }}
