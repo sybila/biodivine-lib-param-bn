@@ -1,6 +1,14 @@
 project_type: library
-public_api_command: "cargo public-api --omit blanket-impls,auto-trait-impls,auto-derived-impls"
-gemini_model: "gemini-2.5-pro"
+
+public_api_command: "cargo public-api -sss"
+
+# LLM endpoint (any OpenAI-compatible chat completions API). Required: model, max_context_tokens.
+base_url: https://openrouter.ai/api/v1   # omit for api.openai.com
+model: google/gemini-4-neon
+max_context_tokens: 1048576              # context window of the model, see your provider's model page
+
+# Exclude irrelevant paths from the diff (git pathspecs, passed as :!path). These are bundled
+# example models and test fixtures; the changes that produce them are in the sources.
 diff_exclude_paths:
   - aeon_models/**
   - sbml_models/**
