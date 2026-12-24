@@ -310,6 +310,20 @@ mod tests {
         solver.assert_regulation_monotonicity(c, c, Monotonicity::Inhibition);
         assert_eq!(solver.check(), SatResult::Unsat);
         solver.pop();
+
+        // ...but it is dual (non-monotonic).
+
+        solver.push();
+        solver.assert_regulation_monotonicity(c, c, Monotonicity::Dual);
+        assert_eq!(solver.check(), SatResult::Sat);
+        solver.pop();
+
+        // Regulation a -> b is monotonous, hence it is not dual.
+
+        solver.push();
+        solver.assert_regulation_monotonicity(a, b, Monotonicity::Dual);
+        assert_eq!(solver.check(), SatResult::Unsat);
+        solver.pop();
     }
 
     #[test]

@@ -1459,6 +1459,33 @@ mod test {
     }
 
     #[test]
+    fn test_dual_regulation_inlining() {
+        let bn = BooleanNetwork::try_from(
+            r"
+            a -* b
+            b -> c
+            $a: true
+            $b: a
+            $c: b
+        ",
+        )
+        .unwrap();
+
+        // Composing a dual regulation with an activation yields an unspecified monotonicity.
+        let expected = BooleanNetwork::try_from(
+            r"
+            a -? c
+            $a: true
+            $c: a
+        ",
+        )
+        .unwrap();
+
+        let b = bn.as_graph().find_variable("b").unwrap();
+        assert_eq!(bn.inline_variable(b, false), Some(expected));
+    }
+
+    #[test]
     fn test_constant_inlining() {
         let bn = BooleanNetwork::try_from(
             r"

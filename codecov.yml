@@ -1,0 +1,4 @@
+# The utility binaries in `src/bin` are not part of the automated test suite
+# (see README), so they are excluded from coverage reports.
+ignore:
+  - "src/bin/**"

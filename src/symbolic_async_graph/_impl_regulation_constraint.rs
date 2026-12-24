@@ -480,4 +480,43 @@ mod tests {
         .unwrap();
         assert!(SymbolicAsyncGraph::new(&bn).is_err());
     }
+
+    #[test]
+    fn fix_regulation_with_mixed_monotonicity() {
+        // An uninterpreted function can be dual or inhibiting for some instantiations,
+        // but not for all of them.
+        let bn = BooleanNetwork::try_from(
+            r"
+            a -? t
+            b -? t
+            $a: true
+            $b: true
+            $t: f(a, b)
+        ",
+        )
+        .unwrap();
+        let stg = SymbolicAsyncGraph::new(&bn).unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+        let a = VariableId(0);
+        let t = VariableId(2);
+        let fn_bdd = stg.get_symbolic_fn_update(t);
+
+        let old_regulation = Regulation {
+            regulator: a,
+            target: t,
+            observable: true,
+            monotonicity: Some(Dual),
+        };
+        let fixed = RegulationConstraint::fix_regulation(&ctx, &old_regulation, fn_bdd).unwrap();
+        assert_eq!(fixed.monotonicity, Some(Dual));
+
+        let old_regulation = Regulation {
+            regulator: a,
+            target: t,
+            observable: true,
+            monotonicity: Some(Inhibition),
+        };
+        let fixed = RegulationConstraint::fix_regulation(&ctx, &old_regulation, fn_bdd).unwrap();
+        assert_eq!(fixed.monotonicity, Some(Inhibition));
+    }
 }
