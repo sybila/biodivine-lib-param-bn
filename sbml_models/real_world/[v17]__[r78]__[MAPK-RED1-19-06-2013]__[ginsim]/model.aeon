@@ -29,7 +29,7 @@ MSK -> ERK
 TGFBR_stimulus -> p53
 DNA_damage -> p53
 ERK -| p53
-p53 -? p53
+p53 -* p53
 EGFR -> p53
 FGFR3 -> p53
 FRS2 -> p53

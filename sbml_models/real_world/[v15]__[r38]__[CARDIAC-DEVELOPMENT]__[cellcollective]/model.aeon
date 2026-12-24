@@ -21,10 +21,10 @@ Tbx1 -> Nkx2_5
 Dkk1 -> Nkx2_5
 canWnt -> Foxc1_2
 exogen_canWnt_II -> Foxc1_2
-Mesp1 -? Tbx5
+Mesp1 -* Tbx5
 canWnt -| Tbx5
 Nkx2_5 -> Tbx5
-Tbx5 -? Tbx5
+Tbx5 -* Tbx5
 Tbx1 -| Tbx5
 Dkk1 -| Tbx5
 Mesp1 -| Fgf8

@@ -926,11 +926,14 @@ impl SymbolicAsyncGraph {
                     let obs = RegulationConstraint::mk_observability(ctx, fn_bdd, regulator);
                     let act = RegulationConstraint::mk_activation(ctx, fn_bdd, regulator);
                     let inh = RegulationConstraint::mk_inhibition(ctx, fn_bdd, regulator);
+                    let dual = RegulationConstraint::mk_dual(ctx, fn_bdd, regulator);
                     let observable = self.unit_bdd.imp(&obs).is_true();
                     let monotonicity = if self.unit_bdd.imp(&act).is_true() {
                         Some(Monotonicity::Activation)
                     } else if self.unit_bdd.imp(&inh).is_true() {
                         Some(Monotonicity::Inhibition)
+                    } else if self.unit_bdd.imp(&dual).is_true() {
+                        Some(Monotonicity::Dual)
                     } else {
                         None
                     };
@@ -1124,6 +1127,7 @@ impl SymbolicAsyncGraph {
 #[cfg(test)]
 mod tests {
     use crate::BooleanNetwork;
+    use crate::Monotonicity;
     use crate::biodivine_std::bitvector::BitVector;
     use crate::biodivine_std::traits::Set;
     use crate::fixed_points::FixedPoints;
@@ -1774,6 +1778,36 @@ mod tests {
         .unwrap();
 
         assert_eq!(expected, bn3);
+    }
+
+    #[test]
+    fn test_reconstruct_dual() {
+        let bn = BooleanNetwork::try_from(
+            r"
+            a -* t
+            b -*? t
+            $a: true
+            $b: true
+            $t: a ^ b
+        ",
+        )
+        .unwrap();
+
+        let stg = SymbolicAsyncGraph::new(&bn).unwrap();
+        let reconstructed = stg.reconstruct_network().unwrap();
+        let graph = reconstructed.as_graph();
+        let a = graph.find_variable("a").unwrap();
+        let b = graph.find_variable("b").unwrap();
+        let t = graph.find_variable("t").unwrap();
+        assert_eq!(
+            graph.find_regulation(a, t).unwrap().monotonicity,
+            Some(Monotonicity::Dual)
+        );
+        assert_eq!(
+            graph.find_regulation(b, t).unwrap().monotonicity,
+            Some(Monotonicity::Dual)
+        );
+        assert!(SymbolicAsyncGraph::new(&reconstructed).is_ok());
     }
 
     #[test]

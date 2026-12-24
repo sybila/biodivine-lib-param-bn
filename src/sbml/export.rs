@@ -73,6 +73,7 @@ impl BooleanNetwork {
                     None => "unknown",
                     Some(Monotonicity::Activation) => "positive",
                     Some(Monotonicity::Inhibition) => "negative",
+                    Some(Monotonicity::Dual) => "dual",
                 };
                 let essential = if let Some(true) = observability {
                     "true"
@@ -210,6 +211,7 @@ mod tests {
             a ->? b
             a ->? c
             b -| c
+            d -* c
             # Also some comments are allowed
             c -| d
             $a: a & (p(c) => (c | c))

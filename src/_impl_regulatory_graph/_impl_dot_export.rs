@@ -4,8 +4,9 @@ use std::io::Write;
 impl RegulatoryGraph {
     /// Export this regulatory graph to a `.dot` format.
     ///
-    /// In the representation, we use red and green color to distinguish positive and negative
-    /// regulations. Dashed edges show regulations without observability requirement.
+    /// In the representation, we use red, green and blue color to distinguish inhibiting,
+    /// activating and dual (non-monotonic) regulations. Dashed edges show regulations without
+    /// observability requirement.
     pub fn to_dot(&self) -> String {
         let mut buffer: Vec<u8> = Vec::new();
         self.write_as_dot(&mut buffer)
@@ -31,11 +32,13 @@ impl RegulatoryGraph {
             let color = match reg.monotonicity {
                 Some(Monotonicity::Activation) => "#4abd73",
                 Some(Monotonicity::Inhibition) => "#d05d5d",
+                Some(Monotonicity::Dual) => "#1e87f0",
                 None => "#797979",
             };
             let arrow = match reg.monotonicity {
                 Some(Monotonicity::Activation) => "normal",
                 Some(Monotonicity::Inhibition) => "tee",
+                Some(Monotonicity::Dual) => "diamond",
                 None => "empty",
             };
             writeln!(
@@ -63,6 +66,7 @@ mod tests {
         rg.add_string_regulation("c ->? a").unwrap();
         rg.add_string_regulation("a -|? c").unwrap();
         rg.add_string_regulation("b -? b").unwrap();
+        rg.add_string_regulation("c -*? b").unwrap();
 
         println!("{}", rg.to_dot());
     }

@@ -22,7 +22,7 @@ impl TryFrom<&str> for RegulationTemp {
 #[cfg(test)]
 mod tests {
     use crate::_aeon_parser::RegulationTemp;
-    use crate::Monotonicity::{Activation, Inhibition};
+    use crate::Monotonicity::{Activation, Dual, Inhibition};
     use std::convert::TryFrom;
 
     #[test]
@@ -45,6 +45,26 @@ mod tests {
                 monotonicity: Some(Activation)
             },
             RegulationTemp::try_from("  abc ->? 123 ").unwrap()
+        );
+
+        assert_eq!(
+            RegulationTemp {
+                regulator: "abc".to_string(),
+                target: "123".to_string(),
+                observable: true,
+                monotonicity: Some(Dual)
+            },
+            RegulationTemp::try_from("  abc -* 123 ").unwrap()
+        );
+
+        assert_eq!(
+            RegulationTemp {
+                regulator: "abc".to_string(),
+                target: "123".to_string(),
+                observable: false,
+                monotonicity: Some(Dual)
+            },
+            RegulationTemp::try_from("  abc -*? 123 ").unwrap()
         );
 
         assert_eq!(

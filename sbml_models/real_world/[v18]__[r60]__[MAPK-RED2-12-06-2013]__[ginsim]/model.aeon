@@ -17,7 +17,7 @@ ERK -> ERK
 p38 -| ERK
 p53 -| ERK
 RAF -> ERK
-RAS -? ERK
+RAS -* ERK
 TGFBR_stimulus -> p38
 DNA_damage -> p38
 ERK -| p38
@@ -28,7 +28,7 @@ DNA_damage -> p53
 ERK -> p53
 p38 -> p53
 p53 -| p53
-AKT -? p53
+AKT -* p53
 p53 -> p21
 AKT -| p21
 EGFR_stimulus -> EGFR

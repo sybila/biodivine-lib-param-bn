@@ -89,6 +89,22 @@ impl RegulationConstraint {
             .not()
     }
 
+    /// Compute a BDD representing all instantiations of a (partial) function where the given
+    /// `input` has a dual (non-monotonic) effect.
+    ///
+    /// A dual effect means that the function is neither positively nor negatively monotonic in
+    /// `input`: there is a context where increasing `input` increases the output, and a context
+    /// where increasing `input` decreases the output.
+    ///
+    /// The result is simply the complement of the union of the activation and inhibition
+    /// constraints, because a function is dual in `input` if and only if it is neither an
+    /// activation nor an inhibition in `input`.
+    pub fn mk_dual(ctx: &SymbolicContext, fn_is_true: &Bdd, input: VariableId) -> Bdd {
+        let activation = Self::mk_activation(ctx, fn_is_true, input);
+        let inhibition = Self::mk_inhibition(ctx, fn_is_true, input);
+        bdd!((!activation) & (!inhibition))
+    }
+
     /// Infer the *most specific* [Regulation] which is still sufficient to correctly
     /// cover the relationship between `regulator` and `target` in the provided function
     /// (represented as a `fn_is_true` [Bdd]).
@@ -100,7 +116,8 @@ impl RegulationConstraint {
     ///  - If `regulator` impacts `target` in every instantiation of `fn_is_true`,
     ///    return `observable = true`.
     ///  - If all instantiations are positively/negatively monotonous, return a monotonic
-    ///    regulation, otherwise return `monotonicity = None`.
+    ///    regulation. If every instantiation is dual (non-monotonic), return a dual regulation.
+    ///    Otherwise, return `monotonicity = None`.
     pub fn infer_sufficient_regulation(
         ctx: &SymbolicContext,
         regulator: VariableId,
@@ -123,11 +140,15 @@ impl RegulationConstraint {
         let act = act.for_all(&inputs);
         let inh = Self::mk_inhibition(ctx, fn_is_true, regulator);
         let inh = inh.for_all(&inputs);
+        let dual = Self::mk_dual(ctx, fn_is_true, regulator);
+        let dual = dual.for_all(&inputs);
 
         let monotonicity = if act.is_true() {
             Some(Monotonicity::Activation)
         } else if inh.is_true() {
             Some(Monotonicity::Inhibition)
+        } else if dual.is_true() {
+            Some(Monotonicity::Dual)
         } else {
             None
         };
@@ -169,6 +190,8 @@ impl RegulationConstraint {
         let act = act.for_all(&inputs);
         let inh = Self::mk_inhibition(ctx, fn_is_true, old_regulation.regulator);
         let inh = inh.for_all(&inputs);
+        let dual = Self::mk_dual(ctx, fn_is_true, old_regulation.regulator);
+        let dual = dual.for_all(&inputs);
 
         let monotonicity = if act.is_true() {
             // The function is *always* an activation.
@@ -176,24 +199,25 @@ impl RegulationConstraint {
         } else if inh.is_true() {
             // The function is *always* an inhibition.
             Some(Monotonicity::Inhibition)
+        } else if dual.is_true() {
+            // The function is *always* dual (i.e. non-monotonic).
+            Some(Monotonicity::Dual)
+        } else if old_regulation.monotonicity == Some(Monotonicity::Activation) && !act.is_false() {
+            // Old regulation is an activation and there are *some* activating instantiations.
+            // We can propagate the old constraint.
+            Some(Monotonicity::Activation)
+        } else if old_regulation.monotonicity == Some(Monotonicity::Inhibition) && !inh.is_false() {
+            // Old regulation is an inhibition and there are *some* inhibiting instantiations.
+            // We can propagate the old constraint.
+            Some(Monotonicity::Inhibition)
+        } else if old_regulation.monotonicity == Some(Monotonicity::Dual) && !dual.is_false() {
+            // Old regulation is dual and there are *some* dual instantiations.
+            // We can propagate the old constraint.
+            Some(Monotonicity::Dual)
         } else {
-            // The function can have instantiations with different monotonicity, or possibly
-            // even dual monotonicity.
-            if old_regulation.monotonicity == Some(Monotonicity::Activation) && !act.is_false() {
-                // Old regulation is an activation and there are *some* activating instantiations.
-                // We can propagate the old constraint.
-                Some(Monotonicity::Activation)
-            } else if old_regulation.monotonicity == Some(Monotonicity::Inhibition)
-                && !inh.is_false()
-            {
-                // Old regulation is an inhibition and there are *some* inhibiting instantiations.
-                // We can propagate the old constraint.
-                Some(Monotonicity::Inhibition)
-            } else {
-                // Either the old activation is also non-monotonic, or the function contradicts
-                // the old monotonicity requirement.
-                None
-            }
+            // The function can have instantiations with different monotonicity, but none of
+            // them matches the old constraint, or the old constraint is unspecified.
+            None
         };
 
         Some(Regulation {
@@ -267,6 +291,9 @@ pub(crate) fn apply_regulation_constraints(
             Some(Monotonicity::Inhibition) => {
                 RegulationConstraint::mk_inhibition(context, fn_is_true, regulator)
             }
+            Some(Monotonicity::Dual) => {
+                RegulationConstraint::mk_dual(context, fn_is_true, regulator)
+            }
             None => context.mk_constant(true),
         };
 
@@ -278,6 +305,7 @@ pub(crate) fn apply_regulation_constraints(
             let monotonicity_str = match regulation.monotonicity {
                 Some(Monotonicity::Activation) => "activating",
                 Some(Monotonicity::Inhibition) => "inhibiting",
+                Some(Monotonicity::Dual) => "dual (non-monotonic)",
                 None => "monotonous",
             };
             let problem = format!(
@@ -304,7 +332,7 @@ pub(crate) fn apply_regulation_constraints(
 
 #[cfg(test)]
 mod tests {
-    use crate::Monotonicity::{Activation, Inhibition};
+    use crate::Monotonicity::{Activation, Dual, Inhibition};
     use crate::symbolic_async_graph::_impl_regulation_constraint::apply_regulation_constraints;
     use crate::symbolic_async_graph::{RegulationConstraint, SymbolicAsyncGraph, SymbolicContext};
     use crate::{BooleanNetwork, Regulation, VariableId};
@@ -391,5 +419,104 @@ mod tests {
         let unit = ctx.mk_constant(true);
         let constraint = apply_regulation_constraints(unit.clone(), &bn, &ctx);
         assert!(constraint.is_err());
+    }
+
+    #[test]
+    fn dual_regulation_constraints() {
+        // `t = a ^ b` is dual (non-monotonic) in both `a` and `b`.
+        let bn = BooleanNetwork::try_from(
+            r"
+            a -* t
+            b -* t
+            $a: true
+            $b: true
+            $t: a ^ b
+        ",
+        )
+        .unwrap();
+        let stg = SymbolicAsyncGraph::new(&bn).unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+        let a = VariableId(0);
+        let b = VariableId(1);
+        let t = VariableId(2);
+
+        for regulator in [a, b] {
+            let reg = RegulationConstraint::infer_sufficient_regulation(
+                &ctx,
+                regulator,
+                t,
+                stg.get_symbolic_fn_update(t),
+            )
+            .unwrap();
+            assert!(reg.observable);
+            assert_eq!(reg.monotonicity, Some(Dual));
+
+            let old_regulation = Regulation {
+                regulator,
+                target: t,
+                observable: true,
+                monotonicity: Some(Dual),
+            };
+            let reg = RegulationConstraint::fix_regulation(
+                &ctx,
+                &old_regulation,
+                stg.get_symbolic_fn_update(t),
+            )
+            .unwrap();
+            assert!(reg.observable);
+            assert_eq!(reg.monotonicity, Some(Dual));
+        }
+
+        // A monotonic function does not satisfy a dual regulation constraint.
+        let bn = BooleanNetwork::try_from(
+            r"
+            a -* t
+            b -?? t
+            $a: true
+            $b: true
+            $t: a
+        ",
+        )
+        .unwrap();
+        assert!(SymbolicAsyncGraph::new(&bn).is_err());
+    }
+
+    #[test]
+    fn fix_regulation_with_mixed_monotonicity() {
+        // An uninterpreted function can be dual or inhibiting for some instantiations,
+        // but not for all of them.
+        let bn = BooleanNetwork::try_from(
+            r"
+            a -? t
+            b -? t
+            $a: true
+            $b: true
+            $t: f(a, b)
+        ",
+        )
+        .unwrap();
+        let stg = SymbolicAsyncGraph::new(&bn).unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+        let a = VariableId(0);
+        let t = VariableId(2);
+        let fn_bdd = stg.get_symbolic_fn_update(t);
+
+        let old_regulation = Regulation {
+            regulator: a,
+            target: t,
+            observable: true,
+            monotonicity: Some(Dual),
+        };
+        let fixed = RegulationConstraint::fix_regulation(&ctx, &old_regulation, fn_bdd).unwrap();
+        assert_eq!(fixed.monotonicity, Some(Dual));
+
+        let old_regulation = Regulation {
+            regulator: a,
+            target: t,
+            observable: true,
+            monotonicity: Some(Inhibition),
+        };
+        let fixed = RegulationConstraint::fix_regulation(&ctx, &old_regulation, fn_bdd).unwrap();
+        assert_eq!(fixed.monotonicity, Some(Inhibition));
     }
 }

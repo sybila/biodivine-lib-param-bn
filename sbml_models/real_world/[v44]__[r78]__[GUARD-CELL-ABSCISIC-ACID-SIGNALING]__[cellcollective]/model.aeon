@@ -1,5 +1,5 @@
-ERA1 -? CaIM
-ABH1 -? CaIM
+ERA1 -* CaIM
+ABH1 -* CaIM
 Depolar -| CaIM
 ROS -> CaIM
 pH -> KOUT
@@ -32,11 +32,11 @@ Atrboh -> ROS
 pH -> ABI1
 PA -| ABI1
 ROS -| ABI1
-AnionEM -? Depolar
-KEV -? Depolar
-Ca2_c -? Depolar
-KOUT -? Depolar
-HTPase -? Depolar
+AnionEM -* Depolar
+KEV -* Depolar
+Ca2_c -* Depolar
+KOUT -* Depolar
+HTPase -* Depolar
 Ca2_c -> Ca2_ATPase
 ABA -> InsPK
 AnionEM -> Closure

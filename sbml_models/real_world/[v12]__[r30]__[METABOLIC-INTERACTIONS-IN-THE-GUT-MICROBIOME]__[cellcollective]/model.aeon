@@ -4,8 +4,8 @@ Enterobacteriaceae -> Enterococcus
 Blautia -> Enterococcus
 Coprobacillus -| Enterococcus
 Mollicutes -> Enterococcus
-Blautia -? Blautia
-Coprobacillus -? Blautia
+Blautia -* Blautia
+Coprobacillus -* Blautia
 Enterococcus -> Blautia
 Lachnospiraceae -> Other
 Other -> Other

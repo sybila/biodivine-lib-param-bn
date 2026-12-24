@@ -3,7 +3,7 @@ use regex::Regex;
 
 /// **(internal)** Regex which matches the regulation arrow string with `monotonicity`
 /// and `observable` groups.
-const REGULATION_ARROW_REGEX_STR: &str = r"-(?P<monotonicity>[|>?])(?P<observable>\??)";
+const REGULATION_ARROW_REGEX_STR: &str = r"-(?P<monotonicity>[|>?*])(?P<observable>\??)";
 
 lazy_static! {
     /// **(internal)** A regex which reads one line specifying a regulation.
@@ -58,6 +58,7 @@ impl Regulation {
                     "?" => None,
                     "|" => Some(Monotonicity::Inhibition),
                     ">" => Some(Monotonicity::Activation),
+                    "*" => Some(Monotonicity::Dual),
                     _ => unreachable!("Nothing else matches this group."),
                 };
                 let observable = captures["observable"].is_empty();
@@ -76,6 +77,7 @@ impl Regulation {
             None => "?",
             Some(Monotonicity::Activation) => ">",
             Some(Monotonicity::Inhibition) => "|",
+            Some(Monotonicity::Dual) => "*",
         };
         let observability = if self.is_observable() { "" } else { "?" };
         format!(
@@ -103,6 +105,8 @@ mod tests {
             d -> e
             e -|? f
             f -| g
+            g -* h
+            h -*? i
         ",
         )
         .unwrap();
@@ -117,5 +121,6 @@ mod tests {
         }
 
         assert_eq!(None, Regulation::try_from_string("a --> b"));
+        assert_eq!(None, Regulation::try_from_string("a -** b"));
     }
 }

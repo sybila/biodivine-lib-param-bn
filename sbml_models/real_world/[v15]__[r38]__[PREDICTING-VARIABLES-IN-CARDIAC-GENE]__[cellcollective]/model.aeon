@@ -1,7 +1,7 @@
 Dkk1 -| Tbx5
 canWnt -| Tbx5
-Mesp1_ -? Tbx5
-Tbx5 -? Tbx5
+Mesp1_ -* Tbx5
+Tbx5 -* Tbx5
 Tbx1 -| Tbx5
 Nkx2_5_ -> Tbx5
 canWnt -> Mesp1_

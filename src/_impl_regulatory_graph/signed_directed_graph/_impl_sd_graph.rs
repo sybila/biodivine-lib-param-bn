@@ -56,6 +56,20 @@ impl From<&RegulatoryGraph> for SdGraph {
 mod tests {
     use crate::_impl_regulatory_graph::_impl_misc::tests::build_test_regulatory_graph;
     use crate::_impl_regulatory_graph::signed_directed_graph::SdGraph;
+    use crate::_impl_regulatory_graph::signed_directed_graph::Sign::{Negative, Positive};
+    use crate::RegulatoryGraph;
+    use std::convert::TryFrom;
+
+    #[test]
+    pub fn dual_regulation_has_both_signs() {
+        let rg = RegulatoryGraph::try_from("a -* b").unwrap();
+        let sd_graph = SdGraph::from(&rg);
+        let a = rg.find_variable("a").unwrap();
+        let b = rg.find_variable("b").unwrap();
+        let edges = &sd_graph.successors[a.to_index()];
+        assert!(edges.contains(&(b, Positive)));
+        assert!(edges.contains(&(b, Negative)));
+    }
 
     #[test]
     pub fn basic_sd_graph_test() {

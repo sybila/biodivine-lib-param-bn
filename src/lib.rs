@@ -124,12 +124,17 @@ pub struct ParameterId(usize);
 
 /// Possible monotonous effects of a `Regulation` in a `RegulatoryGraph`.
 ///
-/// Activation means positive and inhibition means negative monotonicity.
+/// Activation means positive and inhibition means negative monotonicity. Dual (also called
+/// non-monotonic) means that the regulator must have both a positive and a negative effect on
+/// the target (in different contexts). Note that `None` (an unspecified monotonicity) is still
+/// a weaker constraint than `Dual`: a regulation with unspecified monotonicity can be
+/// activating, inhibiting, or dual.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Monotonicity {
     Activation,
     Inhibition,
+    Dual,
 }
 
 /// A Boolean variable of a `RegulatoryGraph` (or a `BooleanNetwork`) with a given `name`.
@@ -159,8 +164,10 @@ pub struct Parameter {
 ///
 /// Every regulation can be *monotonous*, and can be set as *observable*:
 ///
-///  - Monotonicity is either *positive* or *negative* and signifies that the influence of the
-///    `regulator` on the `target` has to *increase* or *decrease* the `target` value respectively.
+///  - Monotonicity is either *positive* (activation), *negative* (inhibition), or *dual* (also
+///    called non-monotonic). Activation means the influence of the `regulator` on the `target`
+///    has to *increase* the `target` value, inhibition means it has to *decrease* it, and dual
+///    means the regulator must have both a positive and a negative effect (in different contexts).
 ///  - If observability is set to `true`, the `regulator` *must* have influence on the outcome
 ///    of the `target` update function in *some* context. If set to false, this is not enforced
 ///    (i.e. the `regulator` *can* have an influence on the `target`, but it is not required).
@@ -168,9 +175,9 @@ pub struct Parameter {
 /// Regulations can be represented as strings in the
 /// form `"regulator_name 'relationship' target_name"`. The 'relationship' starts with `-`, which
 /// is followed by `>` for activation (positive monotonicity), `|` for inhibition (negative
-/// monotonicity) or `?` for unspecified monotonicity. Finally, an additional `?` at the end
-/// of 'relationship' signifies a non-observable regulation. Together, this gives the
-/// following options:  `->, ->?, -|, -|?, -?, -??`.
+/// monotonicity), `*` for dual (non-monotonic) regulation, or `?` for unspecified monotonicity.
+/// Finally, an additional `?` at the end of 'relationship' signifies a non-observable regulation.
+/// Together, this gives the following options:  `->, ->?, -|, -|?, -*, -*?, -?, -??`.
 ///
 /// Regulations cannot be created directly, they are only borrowed from a `RegulatoryGraph`
 /// or a `BooleanNetwork`.
@@ -195,10 +202,10 @@ pub struct Regulation {
 ///
 /// Regulations can be represented as strings in the form of
 /// `"regulator_name 'relationship' target_name"`. The 'relationship' is one of the arrow strings
-/// `->, ->?, -|, -|?, -?, -??`. Here, `>` means activation, `|` is inhibition and `?` is
-/// unspecified monotonicity. The last question mark signifies observability — if it is present,
-/// the regulation is not necessarily observable. See `Regulation` and tutorial module for a more
-/// detailed explanation.
+/// `->, ->?, -|, -|?, -*, -*?, -?, -??`. Here, `>` means activation, `|` is inhibition, `*` is
+/// dual (non-monotonic) regulation and `?` is unspecified monotonicity. The last question mark
+/// signifies observability — if it is present, the regulation is not necessarily observable.
+/// See `Regulation` and tutorial module for a more detailed explanation.
 ///
 /// Example of a `RegulatoryGraph`:
 ///

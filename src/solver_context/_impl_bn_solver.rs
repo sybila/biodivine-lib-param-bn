@@ -134,17 +134,23 @@ impl BnSolver {
             }
         }
 
-        let assertion = if monotonicity == Monotonicity::Activation {
-            // negative <= positive, i.e. negative implies positive
-            negative_update.implies(&positive_update)
-        } else {
-            // positive <= negative, i.e. positive implies negative
-            positive_update.implies(&negative_update)
-        };
-
         let bounds: Vec<&dyn Ast> = bounds.iter().map(|it| it as &dyn Ast).collect();
 
-        let assertion = forall_const(&bounds, &[], &assertion);
+        // negative <= positive, i.e. negative implies positive
+        let activation = forall_const(&bounds, &[], &negative_update.implies(&positive_update));
+        // positive <= negative, i.e. positive implies negative
+        let inhibition = forall_const(&bounds, &[], &positive_update.implies(&negative_update));
+
+        let assertion = match monotonicity {
+            Monotonicity::Activation => activation,
+            Monotonicity::Inhibition => inhibition,
+            // A dual regulation is neither an activation nor an inhibition.
+            Monotonicity::Dual => {
+                let not_activation = activation.not();
+                let not_inhibition = inhibition.not();
+                Bool::and(&[&not_activation, &not_inhibition])
+            }
+        };
 
         self.solver.assert(&assertion);
     }
@@ -215,17 +221,23 @@ impl BnSolver {
         let pos_invoke = function.apply(&positive_args).as_bool().unwrap();
         let neg_invoke = function.apply(&negative_args).as_bool().unwrap();
 
-        let assertion = if monotonicity == Monotonicity::Activation {
-            // negative <= positive, i.e. negative implies positive
-            neg_invoke.implies(&pos_invoke)
-        } else {
-            // positive <= negative, i.e. positive implies negative
-            pos_invoke.implies(&neg_invoke)
-        };
-
         let bounds: Vec<&dyn Ast> = fresh_args.iter().map(|it| it as &dyn Ast).collect();
 
-        let assertion = forall_const(&bounds, &[], &assertion);
+        // negative <= positive, i.e. negative implies positive
+        let activation = forall_const(&bounds, &[], &neg_invoke.implies(&pos_invoke));
+        // positive <= negative, i.e. positive implies negative
+        let inhibition = forall_const(&bounds, &[], &pos_invoke.implies(&neg_invoke));
+
+        let assertion = match monotonicity {
+            Monotonicity::Activation => activation,
+            Monotonicity::Inhibition => inhibition,
+            // A dual regulation is neither an activation nor an inhibition.
+            Monotonicity::Dual => {
+                let not_activation = activation.not();
+                let not_inhibition = inhibition.not();
+                Bool::and(&[&not_activation, &not_inhibition])
+            }
+        };
 
         self.solver.assert(&assertion);
     }
@@ -298,6 +310,20 @@ mod tests {
         solver.assert_regulation_monotonicity(c, c, Monotonicity::Inhibition);
         assert_eq!(solver.check(), SatResult::Unsat);
         solver.pop();
+
+        // ...but it is dual (non-monotonic).
+
+        solver.push();
+        solver.assert_regulation_monotonicity(c, c, Monotonicity::Dual);
+        assert_eq!(solver.check(), SatResult::Sat);
+        solver.pop();
+
+        // Regulation a -> b is monotonous, hence it is not dual.
+
+        solver.push();
+        solver.assert_regulation_monotonicity(a, b, Monotonicity::Dual);
+        assert_eq!(solver.check(), SatResult::Unsat);
+        solver.pop();
     }
 
     #[test]
@@ -347,6 +373,19 @@ mod tests {
         solver.assert_function_monotonicity(g_z3, 0, Monotonicity::Inhibition);
         solver.assert_regulation_monotonicity(b, b, Monotonicity::Activation);
         assert_eq!(solver.check(), SatResult::Sat);
+        solver.pop();
+
+        // The function f can also be dual in its first argument, but not both dual and
+        // activating at the same time.
+        solver.push();
+        solver.assert_function_monotonicity(f_z3, 0, Monotonicity::Dual);
+        assert_eq!(solver.check(), SatResult::Sat);
+        solver.pop();
+
+        solver.push();
+        solver.assert_function_monotonicity(f_z3, 0, Monotonicity::Activation);
+        solver.assert_function_monotonicity(f_z3, 0, Monotonicity::Dual);
+        assert_eq!(solver.check(), SatResult::Unsat);
         solver.pop();
     }
 }
