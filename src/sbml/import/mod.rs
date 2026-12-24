@@ -315,6 +315,8 @@ fn create_regulations(
                     Some(Monotonicity::Activation)
                 } else if sign == "negative" {
                     Some(Monotonicity::Inhibition)
+                } else if sign == "dual" {
+                    Some(Monotonicity::Dual)
                 } else {
                     None
                 }

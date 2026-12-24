@@ -926,11 +926,14 @@ impl SymbolicAsyncGraph {
                     let obs = RegulationConstraint::mk_observability(ctx, fn_bdd, regulator);
                     let act = RegulationConstraint::mk_activation(ctx, fn_bdd, regulator);
                     let inh = RegulationConstraint::mk_inhibition(ctx, fn_bdd, regulator);
+                    let dual = RegulationConstraint::mk_dual(ctx, fn_bdd, regulator);
                     let observable = self.unit_bdd.imp(&obs).is_true();
                     let monotonicity = if self.unit_bdd.imp(&act).is_true() {
                         Some(Monotonicity::Activation)
                     } else if self.unit_bdd.imp(&inh).is_true() {
                         Some(Monotonicity::Inhibition)
+                    } else if self.unit_bdd.imp(&dual).is_true() {
+                        Some(Monotonicity::Dual)
                     } else {
                         None
                     };

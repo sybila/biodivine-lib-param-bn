@@ -1,7 +1,7 @@
 Ap -| Dl
 N -> Dl
 Ap -> Fng
-Fng -? N
+Fng -* N
 Dl2 -> N
 Ser2 -> N
 Ap -> Ser
@@ -10,7 +10,7 @@ N2 -> Dl2
 Ap2 -> Fng2
 Dl -> N2
 Ser -> N2
-Fng2 -? N2
+Fng2 -* N2
 Ap2 -> Ser2
 $Ap: true
 $Ap2: false

@@ -148,9 +148,9 @@
 //! To safely transfer and store regulatory graphs, we implement a simple string format.
 //! Each regulation is stored as an "arrow string" (such as `A -> B`) on a separate line.
 //!
-//! Each arrow string starts with `-`, then followed by `>`, `|`, or `?`, corresponding
-//! to activation, inhibition or unspecified monotonicity. Finally, if a regulation is not
-//! observable, the arrow string also contains one more `?`.
+//! Each arrow string starts with `-`, then followed by `>`, `|`, `*`, or `?`, corresponding
+//! to activation, inhibition, dual (non-monotonic) regulation, or unspecified monotonicity.
+//! Finally, if a regulation is not observable, the arrow string also contains one more `?`.
 //!
 //! ```rust
 //! # use biodivine_lib_param_bn::{RegulatoryGraph, VariableId};

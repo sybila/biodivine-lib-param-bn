@@ -362,7 +362,8 @@ impl BooleanNetwork {
     ///    become unused due to the transformation.
     ///  - For fully specified update functions, the method simply updates the regulations to
     ///    match the actual behaviour of the function (i.e. any non-essential regulations are
-    ///    removed, monotonicity is always specified unless the input is truly non-monotonic).
+    ///    removed, and monotonicity is always specified, using `Dual` if the input is truly
+    ///    non-monotonic).
     ///  - For regulations that interact with uninterpreted functions:
     ///     - Observability: If there are no instantiations where the regulation is essential,
     ///       we remove the regulation completely. Otherwise, we preserve the original
@@ -946,6 +947,10 @@ impl BooleanNetwork {
                         // + and - = -, - and + = -
                         (Some(Activation), Some(Inhibition))
                         | (Some(Inhibition), Some(Activation)) => Some(Inhibition),
+                        // Composing a dual regulation with anything can yield an arbitrary
+                        // monotonicity (e.g. the outer function may not depend on the inlined
+                        // variable in some context), so we have to fall back to `None`.
+                        _ => None,
                     };
 
                 let new_monotonicity =
@@ -1202,8 +1207,8 @@ mod test {
         A -| B
         B -> B
         C -| B
-        B -? C
-        C -? C
+        B -* C
+        C -* C
         ",
         )
         .unwrap();

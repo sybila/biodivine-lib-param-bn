@@ -47,7 +47,7 @@ cdk_H -> fin1
 cdk_L -| plo1
 dma1 -> plo1
 cdk_H -> plo1
-sid4 -? plo1
+sid4 -* plo1
 $Rga4: !pom1
 $SIP: (cdk_H & !(cdk_0 & ppc89))
 $byr4: (cdk_L & !((cdk_H & plo1) | cdc42))

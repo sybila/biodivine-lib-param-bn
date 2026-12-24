@@ -15,7 +15,7 @@ CycE -> p27
 CycA -| p27
 Cdc20 -> UbcH10
 CycB -> UbcH10
-Cdh1 -? UbcH10
+Cdh1 -* UbcH10
 UbcH10 -> UbcH10
 CycA -> UbcH10
 Rb -| CycE

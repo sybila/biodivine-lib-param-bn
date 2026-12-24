@@ -2,8 +2,8 @@ Msk -> Rl
 Dsor1 -> Rl
 Raf -> Dsor1
 Sos -> Ras
-Sty -? Ras
-Gap -? Ras
+Sty -* Ras
+Gap -* Ras
 Stumps -> Drk
 Csw -> Drk
 Drk -> Sos

@@ -111,7 +111,7 @@ acetate -> acetic_acid
 acetyl_p -> acetic_acid
 sporulation -| glucose___PTS
 glucose -> glucose___PTS
-cell_membrane -? glucose___PTS
+cell_membrane -* glucose___PTS
 PTS -> glucose___PTS
 pfk -> pyk
 sporulation -| crt
@@ -135,7 +135,7 @@ butyryl_CoA -> butyryl_p
 sporulation -| buk1
 spo0A_p -| buk1
 sigH -> sigF
-spoIIE -? sigF
+spoIIE -* sigF
 spoIIAB -| sigF
 $3_hydroxybutyryl_CoA: ((crt | hbd) | acetoacetyl_CoA)
 $AbrB: !spo0A_p
