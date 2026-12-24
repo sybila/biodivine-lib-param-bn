@@ -125,7 +125,7 @@ pub struct ParameterId(usize);
 /// Possible monotonous effects of a `Regulation` in a `RegulatoryGraph`.
 ///
 /// Activation means positive and inhibition means negative monotonicity. Dual (also called
-/// non-monotonic) means that the regulator can have both a positive and a negative effect on
+/// non-monotonic) means that the regulator must have both a positive and a negative effect on
 /// the target (in different contexts). Note that `None` (an unspecified monotonicity) is still
 /// a weaker constraint than `Dual`: a regulation with unspecified monotonicity can be
 /// activating, inhibiting, or dual.
@@ -167,7 +167,7 @@ pub struct Parameter {
 ///  - Monotonicity is either *positive* (activation), *negative* (inhibition), or *dual* (also
 ///    called non-monotonic). Activation means the influence of the `regulator` on the `target`
 ///    has to *increase* the `target` value, inhibition means it has to *decrease* it, and dual
-///    means the regulator can have both a positive and a negative effect (in different contexts).
+///    means the regulator must have both a positive and a negative effect (in different contexts).
 ///  - If observability is set to `true`, the `regulator` *must* have influence on the outcome
 ///    of the `target` update function in *some* context. If set to false, this is not enforced
 ///    (i.e. the `regulator` *can* have an influence on the `target`, but it is not required).
