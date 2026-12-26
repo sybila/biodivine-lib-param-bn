@@ -445,15 +445,51 @@ impl SymbolicContext {
     }
 
     /// Create a `Bdd` that is true when given `FnUpdate` evaluates to true.
+    ///
+    /// Note that this does not follow the syntactic tree of the function strictly. Instead,
+    /// it flattens associative `And`/`Or` chains and greedily combines the smallest partial
+    /// results first. When no more small results can be combined, it applies distributivity
+    /// to simplify the partially evaluated expression and increases the size threshold.
+    /// This avoids the large intermediate BDDs that can appear when an update function is
+    /// evaluated exactly in its syntactic order.
     pub fn mk_fn_update_true(&self, function: &FnUpdate) -> Bdd {
+        self.mk_fn_update_true_with_limit(function, 1024)
+    }
+
+    /// Implementation of [SymbolicContext::mk_fn_update_true] with an explicit initial size
+    /// threshold. The threshold is mainly exposed for testing the distribution/threshold
+    /// growth logic with small formulas.
+    fn mk_fn_update_true_with_limit(&self, function: &FnUpdate, mut limit: usize) -> Bdd {
+        let mut expression = PartialFnUpdate::from_fn_update(self, function);
+        loop {
+            let (new_expression, changed) = expression.eval_up_to(limit);
+            expression = new_expression;
+            if !changed {
+                let (new_expression, changed) = expression.distribute();
+                expression = new_expression;
+                if !changed {
+                    limit = limit.saturating_mul(2);
+                }
+            }
+            if let PartialFnUpdate::Bdd(result) = expression {
+                return result;
+            }
+        }
+    }
+
+    /// Create a `Bdd` that is true when given `FnUpdate` evaluates to true by evaluating
+    /// the syntactic tree directly. This is the straightforward reference implementation
+    /// which is mainly useful for testing [SymbolicContext::mk_fn_update_true].
+    #[cfg(test)]
+    fn mk_fn_update_true_direct(&self, function: &FnUpdate) -> Bdd {
         match function {
             FnUpdate::Const(value) => self.mk_constant(*value),
             FnUpdate::Var(id) => self.mk_state_variable_is_true(*id),
-            FnUpdate::Not(inner) => self.mk_fn_update_true(inner).not(),
+            FnUpdate::Not(inner) => self.mk_fn_update_true_direct(inner).not(),
             FnUpdate::Param(id, args) => self.mk_uninterpreted_function_is_true(*id, args),
             FnUpdate::Binary(op, left, right) => {
-                let l = self.mk_fn_update_true(left);
-                let r = self.mk_fn_update_true(right);
+                let l = self.mk_fn_update_true_direct(left);
+                let r = self.mk_fn_update_true_direct(right);
                 match op {
                     BinaryOp::And => l.and(&r),
                     BinaryOp::Or => l.or(&r),
@@ -680,6 +716,201 @@ impl PartialEq for SymbolicContext {
     }
 }
 
+/// An intermediate representation used by [SymbolicContext::mk_fn_update_true] to evaluate
+/// an `FnUpdate` greedily.
+///
+/// Individual leaves of the tree are already evaluated to `Bdd`s. `And` and `Or` nodes are
+/// flattened and their children are ordered by their current BDD size, so that the smallest
+/// expressions can be combined first.
+enum PartialFnUpdate {
+    Bdd(Bdd),
+    Not(Box<PartialFnUpdate>),
+    // Only `And`/`Or` can have more than two arguments, other operators always have two.
+    Op(BinaryOp, Vec<PartialFnUpdate>),
+}
+
+impl PartialFnUpdate {
+    fn from_fn_update(ctx: &SymbolicContext, function: &FnUpdate) -> PartialFnUpdate {
+        match function {
+            FnUpdate::Const(value) => PartialFnUpdate::Bdd(ctx.mk_constant(*value)),
+            FnUpdate::Var(id) => PartialFnUpdate::Bdd(ctx.mk_state_variable_is_true(*id)),
+            FnUpdate::Param(id, args) => {
+                PartialFnUpdate::Bdd(ctx.mk_uninterpreted_function_is_true(*id, args))
+            }
+            FnUpdate::Not(inner) => {
+                PartialFnUpdate::Not(Box::new(PartialFnUpdate::from_fn_update(ctx, inner)))
+            }
+            FnUpdate::Binary(op, left, right) => {
+                let mut result = if *op == BinaryOp::And || *op == BinaryOp::Or {
+                    // Flatten associative chains of the same operator.
+                    let mut args = Vec::new();
+                    let left = PartialFnUpdate::from_fn_update(ctx, left);
+                    if left.is_op(*op) {
+                        args.append(&mut left.into_args());
+                    } else {
+                        args.push(left);
+                    }
+                    let right = PartialFnUpdate::from_fn_update(ctx, right);
+                    if right.is_op(*op) {
+                        args.append(&mut right.into_args());
+                    } else {
+                        args.push(right);
+                    }
+                    PartialFnUpdate::Op(*op, args)
+                } else {
+                    let left = PartialFnUpdate::from_fn_update(ctx, left);
+                    let right = PartialFnUpdate::from_fn_update(ctx, right);
+                    PartialFnUpdate::Op(*op, vec![left, right])
+                };
+                result.sort();
+                result
+            }
+        }
+    }
+
+    fn is_op(&self, op: BinaryOp) -> bool {
+        matches!(self, PartialFnUpdate::Op(it, _) if *it == op)
+    }
+
+    fn into_args(self) -> Vec<PartialFnUpdate> {
+        match self {
+            PartialFnUpdate::Op(_, args) => args,
+            _ => panic!("Cannot read arguments of a BDD or negation node."),
+        }
+    }
+
+    /// Sort the arguments of commutative operators by ascending BDD size (so that the smallest
+    /// arguments are at the end and can be `pop`ped). Non-commutative implication must keep
+    /// its original argument order.
+    fn sort(&mut self) {
+        if let PartialFnUpdate::Op(op, args) = self {
+            if *op == BinaryOp::Imp {
+                return;
+            }
+            args.sort_by_cached_key(|it| match it {
+                PartialFnUpdate::Bdd(it) => it.size(),
+                _ => usize::MAX,
+            });
+            // Sort descending, so that `pop` returns the smallest element.
+            args.reverse();
+        }
+    }
+
+    /// Apply the distributive law to a partially evaluated expression and flatten nested
+    /// expressions of the same associative operator.
+    ///
+    /// Returns the simplified expression together with a flag indicating whether anything
+    /// has changed.
+    fn distribute(self) -> (PartialFnUpdate, bool) {
+        match self {
+            PartialFnUpdate::Bdd(x) => (PartialFnUpdate::Bdd(x), false),
+            PartialFnUpdate::Not(x) => {
+                let (x, changed) = x.distribute();
+                (PartialFnUpdate::Not(Box::new(x)), changed)
+            }
+            PartialFnUpdate::Op(BinaryOp::And, mut args) if args.len() == 2 => {
+                let (arg1, c1) = args.pop().unwrap().distribute();
+                let (arg2, c2) = args.pop().unwrap().distribute();
+                match (arg1, arg2) {
+                    (PartialFnUpdate::Bdd(value), PartialFnUpdate::Op(BinaryOp::Or, or_args))
+                    | (PartialFnUpdate::Op(BinaryOp::Or, or_args), PartialFnUpdate::Bdd(value)) => {
+                        // (value & (a | b)) = ((value & a) | (value & b))
+                        let new_or_args = or_args
+                            .into_iter()
+                            .map(|or_arg| {
+                                PartialFnUpdate::Op(
+                                    BinaryOp::And,
+                                    vec![or_arg, PartialFnUpdate::Bdd(value.clone())],
+                                )
+                            })
+                            .collect();
+                        (PartialFnUpdate::Op(BinaryOp::Or, new_or_args), true)
+                    }
+                    (arg1, arg2) => (
+                        PartialFnUpdate::Op(BinaryOp::And, vec![arg1, arg2]),
+                        c1 || c2,
+                    ),
+                }
+            }
+            PartialFnUpdate::Op(op, args) => {
+                let mut new_args = Vec::new();
+                let mut changed = false;
+                for arg in args {
+                    let (arg, c) = arg.distribute();
+                    if arg.is_op(op) && (op == BinaryOp::Or || op == BinaryOp::And) {
+                        new_args.append(&mut arg.into_args());
+                        changed = true;
+                    } else {
+                        new_args.push(arg);
+                        changed = changed || c;
+                    }
+                }
+                (PartialFnUpdate::Op(op, new_args), changed)
+            }
+        }
+    }
+
+    /// Evaluate all sub-expressions that can be combined without exceeding the given size
+    /// threshold. Returns the new expression and a flag indicating whether anything has been
+    /// evaluated.
+    fn eval_up_to(self, limit: usize) -> (PartialFnUpdate, bool) {
+        match self {
+            PartialFnUpdate::Bdd(x) => (PartialFnUpdate::Bdd(x), false),
+            PartialFnUpdate::Not(inner) => {
+                // There is no point in delaying negation.
+                if let PartialFnUpdate::Bdd(inner) = *inner {
+                    (PartialFnUpdate::Bdd(inner.not()), true)
+                } else {
+                    let (inner, changed) = inner.eval_up_to(limit);
+                    (PartialFnUpdate::Not(Box::new(inner)), changed)
+                }
+            }
+            PartialFnUpdate::Op(op, args) => {
+                assert!(args.len() >= 2);
+                let mut changed = false;
+                let mut args = args
+                    .into_iter()
+                    .map(|arg| {
+                        let (arg, c) = arg.eval_up_to(limit);
+                        changed = changed || c;
+                        arg
+                    })
+                    .collect::<Vec<_>>();
+                // Inspect the last two arguments (these are the smallest ones, because `sort`
+                // keeps them in descending size order).
+                let arg1 = &args[args.len() - 1];
+                let arg2 = &args[args.len() - 2];
+                if let (PartialFnUpdate::Bdd(x), PartialFnUpdate::Bdd(y)) = (arg1, arg2)
+                    && x.size() + y.size() < limit
+                {
+                    let bdd = match op {
+                        BinaryOp::And => x.and(y),
+                        BinaryOp::Or => x.or(y),
+                        BinaryOp::Xor => x.xor(y),
+                        BinaryOp::Iff => x.iff(y),
+                        // For implication, arguments are kept in original order, so the
+                        // second-to-last argument is the antecedent.
+                        BinaryOp::Imp => y.imp(x),
+                    };
+                    args.pop();
+                    args.pop();
+                    args.push(PartialFnUpdate::Bdd(bdd));
+                    changed = true;
+                }
+                let result = if args.len() < 2 {
+                    assert!(!args.is_empty());
+                    args.pop().unwrap()
+                } else {
+                    let mut result = PartialFnUpdate::Op(op, args);
+                    result.sort();
+                    result
+                };
+                (result, changed)
+            }
+        }
+    }
+}
+
 impl Eq for SymbolicContext {}
 
 #[cfg(test)]
@@ -687,7 +918,7 @@ mod tests {
     use crate::biodivine_std::traits::Set;
     use crate::symbolic_async_graph::{SymbolicAsyncGraph, SymbolicContext};
     use crate::trap_spaces::SymbolicSpaceContext;
-    use crate::{BooleanNetwork, VariableId};
+    use crate::{BinaryOp, BooleanNetwork, FnUpdate, VariableId};
     use biodivine_lib_bdd::BddPartialValuation;
     use std::collections::{HashMap, HashSet};
     use std::convert::TryFrom;
@@ -896,5 +1127,157 @@ mod tests {
         assert_eq!(ctx.extra_state_variables_by_offset(1).len(), 2);
         assert_eq!(ctx.extra_state_variables_by_offset(2).len(), 1);
         assert_eq!(ctx.extra_state_variables_by_offset(3).len(), 0);
+    }
+
+    #[test]
+    fn test_mk_fn_update_true_implication_order() {
+        let bn = BooleanNetwork::try_from_bnet(
+            r#"
+        A, B
+        B, A
+        "#,
+        )
+        .unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+        let var = VariableId::from_index(0);
+
+        // `x => true` is always true. In particular, the greedy evaluation must not swap
+        // the (non-commutative) operands of implication when sorting by BDD size.
+        let function =
+            FnUpdate::mk_binary(BinaryOp::Imp, FnUpdate::Var(var), FnUpdate::Const(true));
+        assert_eq!(
+            ctx.mk_fn_update_true(&function),
+            ctx.mk_fn_update_true_direct(&function)
+        );
+        assert_eq!(ctx.mk_fn_update_true(&function), ctx.mk_constant(true));
+
+        // `true => x` is just `x`.
+        let function =
+            FnUpdate::mk_binary(BinaryOp::Imp, FnUpdate::Const(true), FnUpdate::Var(var));
+        assert_eq!(
+            ctx.mk_fn_update_true(&function),
+            ctx.mk_fn_update_true_direct(&function)
+        );
+        assert_eq!(
+            ctx.mk_fn_update_true(&function),
+            ctx.mk_state_variable_is_true(var)
+        );
+    }
+
+    #[test]
+    fn test_mk_fn_update_true_matches_direct_evaluation() {
+        for model in [
+            "aeon_models/005.aeon",
+            "aeon_models/constants.aeon",
+            "aeon_models/g2a_instantiated.aeon",
+            "aeon_models/g2a_p1026.aeon",
+            "aeon_models/g2a_p9.aeon",
+            "aeon_models/hmox_pathway.aeon",
+        ] {
+            let network = BooleanNetwork::try_from_file(model).unwrap();
+            let ctx = SymbolicContext::new(&network).unwrap();
+            for var in network.variables() {
+                if let Some(function) = network.get_update_function(var).as_ref() {
+                    assert_eq!(
+                        ctx.mk_fn_update_true(function),
+                        ctx.mk_fn_update_true_direct(function),
+                        "Mismatch for {} in {}",
+                        network.get_variable_name(var),
+                        model
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_mk_fn_update_true_matches_direct_on_random_formulas() {
+        let bn = BooleanNetwork::try_from_bnet(
+            r#"
+        A, B
+        B, A
+        C, A & B
+        D, C | A
+        E, !D
+        F, E
+        "#,
+        )
+        .unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+
+        let mut state = 0x12345678u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+
+        // A small deterministic pseudo-random generator is enough to exercise all operators
+        // and nesting combinations without needing an additional dependency.
+        fn generate(next: &mut impl FnMut() -> u64, depth: usize, nvars: usize) -> FnUpdate {
+            if depth == 0 || next() % 5 == 0 {
+                return match next() % 8 {
+                    0 => FnUpdate::Const(true),
+                    1 => FnUpdate::Const(false),
+                    _ => FnUpdate::Var(VariableId::from_index((next() as usize) % nvars)),
+                };
+            }
+            let op = match next() % 9 {
+                0 | 1 | 2 => BinaryOp::And,
+                3 | 4 | 5 => BinaryOp::Or,
+                6 => BinaryOp::Xor,
+                7 => BinaryOp::Imp,
+                _ => BinaryOp::Iff,
+            };
+            if next() % 10 == 0 {
+                FnUpdate::Not(Box::new(generate(next, depth - 1, nvars)))
+            } else {
+                FnUpdate::Binary(
+                    op,
+                    Box::new(generate(next, depth - 1, nvars)),
+                    Box::new(generate(next, depth - 1, nvars)),
+                )
+            }
+        }
+
+        for _ in 0..1000 {
+            let depth = 1 + (next() as usize % 5);
+            let function = generate(&mut next, depth, 6);
+            assert_eq!(
+                ctx.mk_fn_update_true(&function),
+                ctx.mk_fn_update_true_direct(&function),
+                "Mismatch for formula: {}",
+                function
+            );
+        }
+    }
+
+    #[test]
+    fn test_mk_fn_update_true_distribution_and_threshold_growth() {
+        let bn = BooleanNetwork::try_from_bnet(
+            r#"
+        A, B
+        B, A
+        C, A & B
+        "#,
+        )
+        .unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+        let a = VariableId::from_index(0);
+        let b = VariableId::from_index(1);
+        let c = VariableId::from_index(2);
+
+        // With an initial threshold of 2, `A & (B | C)` first has to apply distributivity
+        // and then repeatedly grow the threshold before both margins can be combined.
+        let function = FnUpdate::mk_binary(
+            BinaryOp::And,
+            FnUpdate::Var(a),
+            FnUpdate::mk_binary(BinaryOp::Or, FnUpdate::Var(b), FnUpdate::Var(c)),
+        );
+        assert_eq!(
+            ctx.mk_fn_update_true_with_limit(&function, 2),
+            ctx.mk_fn_update_true_direct(&function)
+        );
     }
 }
