@@ -453,8 +453,14 @@ impl SymbolicContext {
     /// This avoids the large intermediate BDDs that can appear when an update function is
     /// evaluated exactly in its syntactic order.
     pub fn mk_fn_update_true(&self, function: &FnUpdate) -> Bdd {
+        self.mk_fn_update_true_with_limit(function, 1024)
+    }
+
+    /// Implementation of [SymbolicContext::mk_fn_update_true] with an explicit initial size
+    /// threshold. The threshold is mainly exposed for testing the distribution/threshold
+    /// growth logic with small formulas.
+    fn mk_fn_update_true_with_limit(&self, function: &FnUpdate, mut limit: usize) -> Bdd {
         let mut expression = PartialFnUpdate::from_fn_update(self, function);
-        let mut limit = 1024usize;
         loop {
             let (new_expression, changed) = expression.eval_up_to(limit);
             expression = new_expression;
@@ -874,22 +880,22 @@ impl PartialFnUpdate {
                 // keeps them in descending size order).
                 let arg1 = &args[args.len() - 1];
                 let arg2 = &args[args.len() - 2];
-                if let (PartialFnUpdate::Bdd(x), PartialFnUpdate::Bdd(y)) = (arg1, arg2) {
-                    if x.size() + y.size() < limit {
-                        let bdd = match op {
-                            BinaryOp::And => x.and(y),
-                            BinaryOp::Or => x.or(y),
-                            BinaryOp::Xor => x.xor(y),
-                            BinaryOp::Iff => x.iff(y),
-                            // For implication, arguments are kept in original order, so the
-                            // second-to-last argument is the antecedent.
-                            BinaryOp::Imp => y.imp(x),
-                        };
-                        args.pop();
-                        args.pop();
-                        args.push(PartialFnUpdate::Bdd(bdd));
-                        changed = true;
-                    }
+                if let (PartialFnUpdate::Bdd(x), PartialFnUpdate::Bdd(y)) = (arg1, arg2)
+                    && x.size() + y.size() < limit
+                {
+                    let bdd = match op {
+                        BinaryOp::And => x.and(y),
+                        BinaryOp::Or => x.or(y),
+                        BinaryOp::Xor => x.xor(y),
+                        BinaryOp::Iff => x.iff(y),
+                        // For implication, arguments are kept in original order, so the
+                        // second-to-last argument is the antecedent.
+                        BinaryOp::Imp => y.imp(x),
+                    };
+                    args.pop();
+                    args.pop();
+                    args.push(PartialFnUpdate::Bdd(bdd));
+                    changed = true;
                 }
                 let result = if args.len() < 2 {
                     assert!(!args.is_empty());
@@ -1217,7 +1223,7 @@ mod tests {
                     _ => FnUpdate::Var(VariableId::from_index((next() as usize) % nvars)),
                 };
             }
-            let op = match next() % 8 {
+            let op = match next() % 9 {
                 0 | 1 | 2 => BinaryOp::And,
                 3 | 4 | 5 => BinaryOp::Or,
                 6 => BinaryOp::Xor,
@@ -1245,5 +1251,33 @@ mod tests {
                 function
             );
         }
+    }
+
+    #[test]
+    fn test_mk_fn_update_true_distribution_and_threshold_growth() {
+        let bn = BooleanNetwork::try_from_bnet(
+            r#"
+        A, B
+        B, A
+        C, A & B
+        "#,
+        )
+        .unwrap();
+        let ctx = SymbolicContext::new(&bn).unwrap();
+        let a = VariableId::from_index(0);
+        let b = VariableId::from_index(1);
+        let c = VariableId::from_index(2);
+
+        // With an initial threshold of 2, `A & (B | C)` first has to apply distributivity
+        // and then repeatedly grow the threshold before both margins can be combined.
+        let function = FnUpdate::mk_binary(
+            BinaryOp::And,
+            FnUpdate::Var(a),
+            FnUpdate::mk_binary(BinaryOp::Or, FnUpdate::Var(b), FnUpdate::Var(c)),
+        );
+        assert_eq!(
+            ctx.mk_fn_update_true_with_limit(&function, 2),
+            ctx.mk_fn_update_true_direct(&function)
+        );
     }
 }
